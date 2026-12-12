@@ -1,0 +1,42 @@
+function [S,P] = Forage_HybridGaborium
+% Exploratory 1800-slot bank. Fraction 0 is the matched balanced reference.
+[S,P] = Forage7_GarboriumNoise();
+P.noisetype = 16;
+S.protocolTitle = 'Forage hybrid Gaborium';
+S.HartleyStim = false;
+P.numGabors = 1800;
+P.noiseRadius = 40;
+reference = stimuli.nov02GaborReference;
+S.bgColour = reference.backgroundLevel;
+P.bkgd = reference.backgroundLevel;
+P.noiseContrast = reference.backgroundShaderContrast;
+S.noiseContrast = 'Background shader contrast parameter:';
+S.hybridBackgroundWidthMode = 'uniform_sigma';
+S.hybridReferenceProvenance = reference;
+P.spfmin = 0.5;
+P.spfrange = 15.5;
+P.scaleRange = 0.25;
+P.noiseFrameRate = 60;
+P.hybridFraction = 0.05;
+S.hybridFraction = 'Replacement fraction (0, .025, .05, .10):';
+P.hybridSigmaDeg = 0.5/0.75;
+S.hybridSigmaDeg = 'Compound sigma deg (.175, .3333, .6667):';
+P.hybridInheritWidth = 0;
+S.hybridInheritWidth = 'Compound width: 0 fixed sigma, 1 inherit replaced slot:';
+P.hybridContrast = .10;
+S.hybridContrast = 'Compound contrast per carrier (background stays fixed):';
+P.hybridBackgroundSigmaMin = reference.sigmaRangeDeg(1);
+S.hybridBackgroundSigmaMin = 'Background min sigma deg (restart to change):';
+P.hybridBackgroundSigmaMax = reference.sigmaRangeDeg(2);
+S.hybridBackgroundSigmaMax = 'Background max sigma deg (restart to change):';
+P.hybridBackgroundSupportDeg = reference.supportHalfWidthDeg;
+S.hybridBackgroundSupportDeg = 'Background texture half-width deg (restart to change):';
+P.hybridMatchedConditions = 1;
+S.hybridMatchedConditions = '1 matched eight-phase screen; 0 independent reference (restart):';
+P.hybridCoarseSF = 0.75;
+S.hybridCoarseSF = 'Compound coarse frequency cpd (fine = 2x):';
+P.hybridSeed = 20261202;
+S.hybridSeed = 'Matched layout bank seed (restart to change):';
+P.hybridLayouts = 32;
+S.hybridLayouts = 'Independent layouts (restart to change):';
+end

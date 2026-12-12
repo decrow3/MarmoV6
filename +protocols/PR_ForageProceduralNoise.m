@@ -448,6 +448,43 @@ classdef PR_ForageProceduralNoise < protocols.protocol
                %     'ns', Inf, ...           % full integer lattice
                %     'equalStride', false);
 
+           case 16 % Balanced dense Gaborium with matched octave compounds
+               o.NoiseHistory = nan(o.MaxFrame,7);
+               o.hNoise = stimuli.densegabor_hybrid(o.winPtr, ...
+                   'pixPerDeg',S.pixPerDeg,'numGabors',P.numGabors, ...
+                   'position',S.centerPix+[P.noiseCenterX -P.noiseCenterY]*S.pixPerDeg, ...
+                   'radius',P.noiseRadius*S.pixPerDeg,'minSF',P.spfmin, ...
+                   'sfRange',P.spfrange,'scaleRange',P.scaleRange, ...
+                   'contrast',P.noiseContrast, ...
+                   'updateEveryNFrames',ceil(S.frameRate/P.noiseFrameRate));
+               o.hNoise.replacementFraction = P.hybridFraction;
+               o.hNoise.compoundSigmaDeg = P.hybridSigmaDeg;
+               widthModes = {'fixed','inherit'};
+               o.hNoise.compoundWidthMode = widthModes{P.hybridInheritWidth+1};
+               o.hNoise.compoundContrast = P.hybridContrast;
+               o.hNoise.backgroundWidthMode = S.hybridBackgroundWidthMode;
+               o.hNoise.backgroundSigmaRange = [P.hybridBackgroundSigmaMin P.hybridBackgroundSigmaMax];
+               o.hNoise.backgroundSupportDeg = P.hybridBackgroundSupportDeg;
+               o.hNoise.backgroundLuminance = mean(S.bgColour)/255;
+               o.hNoise.matchedConditions = logical(P.hybridMatchedConditions);
+               o.hNoise.referenceProvenance = S.hybridReferenceProvenance;
+               o.hNoise.coarseFrequency = P.hybridCoarseSF;
+               o.hNoise.bankSeed = P.hybridSeed;
+               o.hNoise.numLayouts = P.hybridLayouts;
+               o.hNoise.updateTextures();
+
+           case 17 % Three-carrier closure triad on integer Hartley vectors
+               o.NoiseHistory = nan(o.MaxFrame,23);
+               o.hNoise = stimuli.hartley_closure_triad(o.winPtr, ...
+                   'screenRect',S.screenRect,'pixPerDeg',S.pixPerDeg, ...
+                   'frameRate',S.frameRate,'K',3,'maxSF',P.hp_maxSF, ...
+                   'ns',P.hp_ns,'equalStride',P.equalStride, ...
+                   'contrast',P.noiseContrast, ...
+                   'updateEveryNFrames',ceil(S.frameRate/P.noiseFrameRate));
+               o.hNoise.coarseFrequency = P.triadCoarseSF;
+               o.hNoise.openingDeg = P.triadOpeningDeg;
+               o.hNoise.orientationDeg = P.triadOrientationDeg;
+
            case 15 % Random-phase Fourier hyperplaid on the Hartley lattice
 
                hp_K = P.hp_K;
@@ -617,6 +654,30 @@ classdef PR_ForageProceduralNoise < protocols.protocol
                     o.hNoise.contrast = o.P.noiseContrast;
                 end
                 
+                if isa(o.hNoise,'stimuli.densegabor_hybrid')
+                    assert(isequal([o.P.hybridSeed o.P.hybridLayouts o.P.numGabors ...
+                        o.P.hybridMatchedConditions o.P.hybridBackgroundSigmaMin ...
+                        o.P.hybridBackgroundSigmaMax o.P.hybridBackgroundSupportDeg ...
+                        o.P.spfmin o.P.spfrange o.P.scaleRange o.P.noiseRadius*o.S.pixPerDeg ...
+                        o.S.pixPerDeg o.S.centerPix+[o.P.noiseCenterX -o.P.noiseCenterY]*o.S.pixPerDeg], ...
+                        [o.hNoise.bankSeed o.hNoise.numLayouts o.hNoise.numGabors ...
+                        o.hNoise.matchedConditions o.hNoise.backgroundSigmaRange ...
+                        o.hNoise.backgroundSupportDeg o.hNoise.minSF o.hNoise.sfRange ...
+                        o.hNoise.scaleRange o.hNoise.radius o.hNoise.pixPerDeg o.hNoise.position]), ...
+                        'Restart the protocol after changing background bank settings.');
+                    o.hNoise.replacementFraction = o.P.hybridFraction;
+                    o.hNoise.compoundSigmaDeg = o.P.hybridSigmaDeg;
+                    widthModes = {'fixed','inherit'};
+                    o.hNoise.compoundWidthMode = widthModes{o.P.hybridInheritWidth+1};
+                    o.hNoise.compoundContrast = o.P.hybridContrast;
+                    o.hNoise.coarseFrequency = o.P.hybridCoarseSF;
+                    o.hNoise.updateEveryNFrames = ceil(o.S.frameRate/o.P.noiseFrameRate);
+                elseif isa(o.hNoise,'stimuli.hartley_closure_triad')
+                    o.hNoise.coarseFrequency = o.P.triadCoarseSF;
+                    o.hNoise.openingDeg = o.P.triadOpeningDeg;
+                    o.hNoise.orientationDeg = o.P.triadOrientationDeg;
+                    o.hNoise.updateEveryNFrames = ceil(o.S.frameRate/o.P.noiseFrameRate);
+                end
                 o.hNoise.beforeTrial();
             end
             
@@ -893,7 +954,7 @@ classdef PR_ForageProceduralNoise < protocols.protocol
                      % Write to NoiseHistory (col 1 = time, set after Flip)
                      o.NoiseHistory(o.FrameCount, 2:(1+numel(row))) = row;
 
-                 case 15 % Random-phase Fourier hyperplaid
+                 case {15,16,17} % Explicit frame histories, normal flip timestamps
                      o.hNoise.afterFrame();
                      if isfield(o.S,'stereoMode') && o.S.stereoMode>0
                          Screen('SelectStereoDrawBuffer', o.winPtr, 0);
@@ -1166,7 +1227,25 @@ classdef PR_ForageProceduralNoise < protocols.protocol
         PR = struct;
         if isa(o.hNoise, 'stimuli.stimulus')
             PR.hNoise = copy(o.hNoise); % store noise object
-            if isa(o.hNoise, 'stimuli.fourierplaid_procedural')
+            if isa(o.hNoise, 'stimuli.densegabor_hybrid')
+                PR.NoiseHistorySchema = o.hNoise.schemaVersion;
+                PR.NoiseHistoryFields = {'time','frameId','layoutId','condition0to7','PhiRad','cycle','designId'};
+                PR.HybridPhaseConvention = o.hNoise.phaseConvention;
+                PR.HybridDesign = o.hNoise.designManifest;
+                PR.HybridPhaseBalance = o.hNoise.balanceAudit;
+                PR.HybridReferenceProvenance = o.hNoise.referenceProvenance;
+                % Save the potentially large explicit bank once per protocol
+                % run. Later trials reference that bank, never regenerate it.
+                PR.HybridBankIncluded = ~o.hNoise.savedBankOnce;
+                PR.HybridBankId = o.hNoise.bankId;
+                if o.hNoise.savedBankOnce
+                    PR.hNoise.layouts = {};
+                else
+                    o.hNoise.savedBankOnce = true;
+                end
+                PR.HybridBankReference = 'Trial with this HybridBankId and HybridBankIncluded=true';
+                PR.hNoise.tex = [];
+            elseif isa(o.hNoise, 'stimuli.fourierplaid_procedural')
                 PR.hNoise.bank = []; % lattice is fixed and large
                 PR.NoiseHistorySchema = o.hNoise.schemaVersion;
                 PR.NoiseHistoryFields = { ...
@@ -1179,6 +1258,11 @@ classdef PR_ForageProceduralNoise < protocols.protocol
                 PR.FourierBankDefinitionVersion = ...
                     o.hNoise.bankDefinitionVersion;
                 PR.FourierBankInfo = o.hNoise.spiralBankInfo;
+                if isa(o.hNoise, 'stimuli.hartley_closure_triad')
+                    PR.NoiseHistoryFields = [PR.NoiseHistoryFields ...
+                        {'blockId','condition0to7','PhiRad','phi1Bin','phi2Bin','sampleId'}];
+                    PR.TriadManifest = o.hNoise.manifests;
+                end
             elseif isa(o.hNoise, 'stimuli.hartleyplaid_procedural')
                 PR.hNoise.bank = []; %too big to store everything on every trial. (not unique to trials)
             end

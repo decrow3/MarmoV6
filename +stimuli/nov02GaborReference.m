@@ -1,0 +1,29 @@
+function reference = nov02GaborReference
+% Verified in place on huklaban1, December 2, 2026. No image-bank transfer.
+reference.sessionFile='/mnt/NPX/Luke/20261102/Luke 2026-11-02/ForagePregenRepeatingNoise_Luke_021126_00.mat';
+reference.sessionSHA256='b5e45d9698a718f09ee3637fcd487bb973c2d17a254a92a30c876f6bd1ce9652';
+reference.bankFile='/mnt/NPX/Luke/20261102/Luke 2026-11-02/ForagePregenRepeatingNoise_Luke_021126_00_Stim.mat';
+reference.rendererClass='stimuli.gabornoise';
+reference.noiseTrials=120;
+reference.numGabors=1800;
+reference.fieldWidthDeg=40;
+reference.minSF=.5;
+reference.sfRange=15.5;
+reference.minScale=.1;
+reference.scaleRange=.25;
+reference.pixPerDeg=50.91435299254751;
+reference.sigmaRangeDeg=[.1 .35]/2+1/(4*reference.pixPerDeg);
+reference.backgroundShaderContrast=2;
+reference.savedMyparsContrastRange=[2 2];
+reference.contrastPreMultiplicator=.5;
+reference.disableNormalization=1;
+reference.textureHalfWidthPixels=32;
+reference.supportHalfWidthDeg=32/reference.pixPerDeg;
+reference.bankFrames=2500;
+reference.noiseFrameRate=60;
+reference.displayFrameRate=240;
+reference.backgroundLevel=127;
+reference.gamma=2.1896766666666667;
+reference.status='Session and saved object verified; balanced bank is regenerated, not historical pixels.';
+reference.contrastNote='2 is the shader parameter; multiply by .5 before modulation, summation, clipping and bank gamma/uint8 conversion.';
+end
