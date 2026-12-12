@@ -91,9 +91,10 @@ classdef MarmoV6 < matlab.apps.AppBase
         %don't want to set stimuli parameters then have the protocol
         %overwrite them each trial
         %
-        taskPath % Description
+        taskPath
         settingsPath
         outputPath
+        recordingPath = '' % File actually opened by this session
         supportPath
         settingsFile
         eyeTraceRadius
@@ -122,7 +123,6 @@ classdef MarmoV6 < matlab.apps.AppBase
 
         pNames
         pList
-        iList
 
         % Can we intialise here instead of openfnc?
         runTask = false;
@@ -151,66 +151,36 @@ classdef MarmoV6 < matlab.apps.AppBase
         end
         
         function CondenseAppendedData(app)
-            
-            %guidata(hObject,handles); drawnow;
-            A = app.A;   % get the A struct (carries output file names)
-        
-            %******* go to outputPath and load current data
-            if ~strcmp(A.outputFile,'none')  % could be in state with no open file
-        
-                % Copy mfile as of time of running for worst case scenario recovery
-                % Cost is a few kB, per trial can grow large, so we want to do it once
-                protocolFile = '';
-                if isfield(app.S,'protocol_class') && ...
-                        ~isempty(app.S.protocol_class)
-                    protocolFile = which(char(app.S.protocol_class));
-                end
-                if isempty(protocolFile)
-                    % Compatibility fallback for older settings files that
-                    % only provide S.protocol.
-                    protocolFile = fullfile(app.taskPath,'+protocols', ...
-                        ['PR_' char(app.S.protocol) '.m']);
-                end
-
-                fPR = fopen(protocolFile,'rb');
-                if fPR == -1
-                    warning('MarmoV6:ProtocolSourceUnavailable', ...
-                        ['Could not read protocol source file "%s". Data will ' ...
-                        'still be condensed without embedded source.'],protocolFile);
-                    PR_mfile = uint8([]);
-                else
-                    PR_mfile = fread(fPR);
-                    fclose(fPR);
-                end
-        
-        
-                %cd(app.outputPath);             % goto output directory
-                if exist(A.outputFile,'file')
-                    NewOutput = [A.outputFile(1:(end-4)),'z.mat'];
-                    fprintf('Condensing data for file %s to %s\n',A.outputFile,NewOutput);
-                    zdata = load(A.outputFile);    % load in all data
-                    S = zdata.S;                   % get settings struct
-                    D = cell(1,1);
-                    ND = length(fields(zdata));      % includes all trials, minus one for S
-                    for k = 1:(ND-1)
-                        Dstring = sprintf('D%d',k);
-                        D{k,1} = zdata.(Dstring);
-                    end
-                    clear zdata;
-                    %********
-                    Dwho=whos('D');
-                    if Dwho.bytes>1024^3 %>1GB, use v7.3 saving
-                        save(fullfile(app.outputPath,NewOutput),'-v7.3','S','D','PR_mfile');   % append file
-                    else
-                        save(fullfile(app.outputPath,NewOutput),'S','D','PR_mfile');   % append file
-                    end
-                    clear D;
-                    fprintf('Data file %s reformatted.\n',NewOutput);
-                end
-                %cd(app.taskPath);            % return to task directory
+            file = app.recordingPath;
+            if isempty(file) || ~isfile(file), return; end
+            try
+                source = which(char(app.S.protocol_class));
+                destination = marmoview.condenseRecording(file,source);
+                fprintf('Condensed %s to %s\n',file,destination);
+            catch err
+                % An export failure must not prevent device shutdown.
+                warning('MarmoV6:ExportFailed','Raw recording retained at %s. %s',file,err.message);
             end
         end
-        
+
+        function refreshParameters(app)
+            for i = 1:numel(app.pNames)
+                name = app.pNames{i};
+                app.pList{i,1} = sprintf('%s = %2g',name,app.P.(name));
+            end
+            app.Parameters.Items = app.pList;
+        end
+
+        function showParameter(app)
+            index = app.Parameters.Value;
+            if isempty(index), return; end
+            name = app.pNames{index};
+            description = name;
+            if isfield(app.S,name), description = app.S.(name); end
+            app.ParameterText.Text = description;
+            app.ParameterEdit.Value = num2str(app.P.(name));
+        end
+
         function EnableEyeCalibration(app, state)
             app.CenterEye.Enable = state;
             app.ShiftUp.Enable = state;
@@ -255,8 +225,8 @@ classdef MarmoV6 < matlab.apps.AppBase
                 set(app.OutputFile,'Text',app.A.outputFile);
                 % If the file name already exists, provide a warning that data will be
                 % overwritten
-                if exist([app.outputPath app.A.outputFile],'file')
-                    w=warndlg('Data file alread exists, running the trial loop will overwrite.');
+                if isfile(fullfile(app.outputPath,app.A.outputFile))
+                    w=warndlg('File exists. Choose an unused suffix for a new recording.');
                     set(w,'Position',[441.75 -183 270.75 75.75]);
                 end
                 % Note that a new output file is being used. For example, someone might
@@ -267,7 +237,7 @@ classdef MarmoV6 < matlab.apps.AppBase
                 if ( ~isempty(app.outputSubject) && ~strcmp(app.outputSubject,'none') )
                     %****** then it should be possible to initialize a protocol with name
                     set(app.SettingsPanel,'Visible', 1);
-                    if ~exist([app.settingsPath app.settingsFile],'file')
+                    if ~isfile(fullfile(app.settingsPath,app.settingsFile))
                         set(app.Initialize,'Enable', 0);
                         tstring = 'Please select a settings file...';
                     else
@@ -313,22 +283,6 @@ classdef MarmoV6 < matlab.apps.AppBase
             set(app.SettingsFile,'Text',app.settingsFile);
         
         
-            % TODO: should be eyetracker and subject dependent, so we need to first
-            % load up rig settings and subject name
-        %     app.calibFile = 'MarmoViewLastCalib.mat';
-        %     set(app.CalibFilename,'Text',app.calibFile);
-        %
-        %     if exist(app.calibFile, 'file')
-        %         tmp = load([app.supportPath filesep app.calibFile]);
-        %         app.C.dx = tmp.dx;
-        %         app.C.dy = tmp.dy;
-        %         app.C.c = tmp.c;
-        %     else
-        %         app.C.dx = .1;
-        %         app.C.dy = .1;
-        %         app.C.c = [0 0];
-        %     end
-        
             app.eyeTraceRadius = 15;
             % This C structure is never changed until a protocol is cleared or
             % MarmoV6 is exited, until then, it may be reset to the C values using
@@ -365,6 +319,7 @@ classdef MarmoV6 < matlab.apps.AppBase
             app.A.DataPlot3 = app.DataPlot3;
             app.A.DataPlot4 = app.DataPlot4;
             app.A.outputFile = 'none';
+            app.recordingPath = '';
         
         
             % -------------------------------------------------------------------------
@@ -374,7 +329,7 @@ classdef MarmoV6 < matlab.apps.AppBase
         
             eyechecker=0;
             for i = 1:numInputs
-                assert(ismember(app.S.inputs{i}, fieldnames(app.S)), 'MarmoV6.m line 139: requested input needs field of that name')
+                assert(isfield(S,S.inputs{i}),'Missing settings for input %s.',S.inputs{i});
                 app.inputs{i} = marmoview.(app.S.inputs{i})(app.S.(app.S.inputs{i}));
         
                 %cellfun
@@ -387,7 +342,7 @@ classdef MarmoV6 < matlab.apps.AppBase
                     %Will load calibration after subject is entered
                 end
             end
-            assert(eyechecker==1,'MarmoV6 ln 776: one and only one input can be the active eyetracker method')
+            assert(eyechecker==1,'Exactly one input must be the active eye tracker.')
         
 
         
@@ -397,70 +352,18 @@ classdef MarmoV6 < matlab.apps.AppBase
             numOutputs = numel(S.outputs);
             app.outputs = cell(numOutputs,1);
             for i = 1:numOutputs
-                assert(ismember(app.S.outputs{i}, fieldnames(app.S)), 'MarmoV6.m line 148: requested outputs needs parameter struct field of that name')
+                assert(isfield(S,S.outputs{i}),'Missing settings for output %s.',S.outputs{i});
                 app.outputs{i} = marmoview.(app.S.outputs{i})(app.S.(app.S.outputs{i}));
             end
         
-            %Set up a generic eyetrack class to be filled with an input and a
-            %generic reward class to be filled with an output
-            %app.eyetrack = marmoview.eyetrack();
             app.reward = marmoview.(app.S.feedback{1})(app.S.(app.S.feedback{1}));
             % TODO: Figure out best way to do this
         
             app.A.juiceVolume   = app.reward.volume;
             app.A.juiceUnits    = app.reward.units;
         
-            app.A.juiceCounter = 0; % Initialize, juice counter is reset when loading a protocol
-        
-            %********************************************************
-            %EYEDUMP PLOTTING OF EYETRACKING
-% 
-%             %******** ADDED VIA SHAUN ************************
-%             %******* and then Arrington wrapper by Jude ******
-%             if isfield(app.S, 'eyetracker') && ischar(app.S.eyetracker)
-%                 switch app.S.eyetracker
-%                     case 'OpenIris'
-%                         app.eyetrack = marmoview.eyetrack_OpenIris(hObject,'EyeDump',S.EyeDump);
-%                     case 'arrington'
-%                         app.eyetrack = marmoview.eyetrack_arrington(hObject,'EyeDump',S.EyeDump);
-%                     case 'ddpi'
-%                         app.eyetrack = marmoview.eyetrack_ddpi(hObject,'EyeDump',S.EyeDump);
-%                     case 'eyelink'
-%                         % if EYELINK, you must wait until initializing the protocol to setup
-%                         % the eye tracker .... for now, set it to a default object
-%                         app.eyetrack = marmoview.eyetrack();
-%                         app.S.eyelink = true;
-%                     otherwise
-%                         app.eyetrack = marmoview.eyetrack();
-%                 end
-%             else % dump to the old version
-%                 
-%                 if app.S.arrington % create an @arrington eyetrack object for eye position
-%                     app.eyetrack = marmoview.eyetrack_arrington(hObject,'EyeDump',S.EyeDump);
-%                 elseif app.S.eyelink
-%                     % if EYELINK, you must wait until initializing the protocol to setup
-%                     % the eye tracker .... for now, set it to a default object
-%                     app.eyetrack = marmoview.eyetrack();
-%                 else % no eyetrack, use @eyetrack object instead that uses mouse pointer
-%                     app.eyetrack = marmoview.eyetrack();
-%                 end
-%             end
+            app.A.juiceCounter = 0;
 
-
-            %********* add the task controller for storing eye movements, flipping
-            %********* frames
-            % WRITE THE CALIBRATION DATA INTO THE EYE TRACKER PANEL AND GET THE SIZES
-            % OF GAIN AND SHIFT CONTROLS FOR CALIBRATING EYE POSITION
-            % FOR UPDATE EYE TEXT TO RUN PROPPERLY, CALBIRATION MUST ALREADY BE IN
-            % STRUCTURE 'A'
-
-            %Do this in initiallise function instead
-%             UpdateEyeText(app);
-%             app.shiftSize = str2double(get(app.ShiftSize,'Value'));
-%             app.gainSize = str2double(get(app.GainSize,'Value'));
-        
-            % THESE VARIABLES CONTROL THE RUN LOOP
-            % already intiallised, remove?
             app.runTask = false;
             app.stopTask = false;
             %******** New parameters for running background image
@@ -508,25 +411,23 @@ classdef MarmoV6 < matlab.apps.AppBase
 
         % Button pushed function: Background_Image
         function Background_ImageButtonPushed(app, eventdata)
-            % This might not work the same way, previously it stored
-            % guidata into a hObject ran an image, then restored the
-            % hObject
-            
-            % Idea is the following, turn on flag and run PRI object instead
-            % of the PR object, otherwise data logging and other tracking identical
-            app.runImage = true;
-            app.runOneTrial = true; % keep running till paused, or true stop at one
-            %guidata(hObject,handles);
-            %RunTrial_Callback(app, eventdata)
+            runImageTrial(app,eventdata,false);
+        end
 
-            app.RunTrial.ButtonPushedFcn(app, eventdata)
-            % it appears if handles changed, you need to regrab it
-            % what lives in this function is the old copy of it
-            %handles = guidata(hObject);
-            %**********
+        function runImageTrial(app,eventdata,calibration)
+            app.runImage = true;
+            app.runOneTrial = true;
+            restore = onCleanup(@() finishImageTrial(app,calibration));
+            if calibration
+                app.PRI.load_image_dir(fullfile('SupportData','ForagePoint'));
+            end
+            RunTrialButtonPushed(app,eventdata);
+        end
+
+        function finishImageTrial(app,calibration)
             app.runImage = false;
             app.runOneTrial = false;
-            %guidata(hObject,handles);
+            if calibration, app.PRI.load_image_dir(app.SI.ImageDirectory); end
         end
 
         % Value changed function: OutputSubjectEdit
@@ -538,35 +439,15 @@ classdef MarmoV6 < matlab.apps.AppBase
 
 
             
-            %% Now that we have all the parameters, we can load a calibration
-
-            %find most recent calibration with that eyetracker, subject
-            %Calibdir=dir(fullfile(app.supportPath, app.eyetrack, app.outputSubject))
-
-            % Calibdir = dir(fullfile(app.supportPath,(app.S.inputs{i}), '*Calib.mat'));
-            % Or just prepend filename with tracker?
-            
-            TrackerSubjFile = dir(fullfile(app.supportPath,'Calibrations',[(app.eyetrackername) '_' app.outputSubject '_Calib.mat']));
-            TrackerFile     = dir(fullfile(app.supportPath,'Calibrations',[(app.eyetrackername) '_Calib.mat']));
-            if ~isempty(TrackerSubjFile)
-                app.calibFile= TrackerSubjFile(TrackerSubjFile.datenum==min(TrackerSubjFile.datenum)).name;
-                tmp = load(fullfile(TrackerSubjFile.folder,app.calibFile));
-%                 exist(app.calibFile, 'file')
-%                 tmp = load([app.supportPath filesep app.calibFile]);
-                app.C.dx = tmp.dx;
-                app.C.dy = tmp.dy;
-                app.C.c = tmp.c;
-            elseif ~isempty(TrackerFile)
-                app.calibFile= TrackerFile.name(min(TrackerFile.datenum));
-                tmp = load(fullfile(TrackerSubjFile.folder,app.calibFile));
-%                 exist(app.calibFile, 'file')
-%                 tmp = load([app.supportPath filesep app.calibFile]);
-                app.C.dx = tmp.dx;
-                app.C.dy = tmp.dy;
-                app.C.c = tmp.c;
+            folder = fullfile(app.supportPath,'Calibrations');
+            [values,app.calibFile] = marmoview.loadEyeCalibration( ...
+                folder,app.eyetrackername,app.outputSubject);
+            if isempty(values)
+                app.C = app.eyetrack.calibinit(app.S);
             else
-                %Default calibration for that eyetracker
-                app.C=app.eyetrack.calibinit(app.S);
+                app.C.dx = values.dx;
+                app.C.dy = values.dy;
+                app.C.c = values.c;
             end
             % Load calibration variables into the A structure to be changed if needed
             app.A.dx = app.C.dx;
@@ -581,6 +462,7 @@ classdef MarmoV6 < matlab.apps.AppBase
 
         % Button pushed function: Initialize
         function InitializeButtonPushed(app, event)
+            args = {};
             isColorGabor = strcmpi(app.settingsFile,'Forage_ColorGaborium.m');
             if isColorGabor || strcmpi(app.settingsFile,'Forage_FullscreenColorGratings.m')
                 observers = {'sweep','T_556_563','T_543_556','T_543_563','all','human'};
@@ -595,20 +477,17 @@ classdef MarmoV6 < matlab.apps.AppBase
                     'PromptString','Choose the color observer before calibration', ...
                     'ListString',choices);
                 if ~ok, return; end
-                % Resolve the calibration before disabling the GUI. A missing
-                % calibration must leave the observer picker available.
-                restoreFolder = onCleanup(@() cd(app.taskPath));
-                cd(app.settingsPath);
-                try
-                    [gratingS,gratingP] = feval(app.settingsFile(1:end-2),observers{idx});
-                catch err
-                    uialert(app.MarmoV6UIFigure,err.message,'Color stimulus setup');
-                    return
-                end
-                clear restoreFolder
+                args = observers(idx);
             end
-            % PREPARE THE GUI FOR INITIALIZING THE PROTOCOL
-            %This is a big one
+            % Resolve settings before opening a display or disabling controls.
+            try
+                [settings,params] = marmoview.loadSettings(app.settingsPath,app.settingsFile,args{:});
+                [imageSettings,imageParams] = marmoview.loadSettings( ...
+                    fullfile(app.taskPath,'Settings'),'BackImage.m');
+            catch err
+                uialert(app.MarmoV6UIFigure,err.message,'Protocol setup');
+                return
+            end
 
             % Update GUI status
             set(app.StatusText,'Text','Initializing...');
@@ -622,19 +501,13 @@ classdef MarmoV6 < matlab.apps.AppBase
             % Effect these changes on the GUI immediately
             %guidata(hObject, handles); drawnow;
         
-            % GET PROTOCOL SETTINGS
-            % TODO: DON'T Do This
-            cd(app.settingsPath);
-            if exist('gratingS','var')
-                app.S = gratingS;
-                app.P = gratingP;
-            else
-                cmd = sprintf('[app.S,app.P] = %s;',app.settingsFile(1:end-2));
-                eval(cmd);
-            end
+            app.S = settings;
+            app.P = params;
             app.S.subject = app.outputSubject;
+            app.SI = imageSettings;
+            app.PI = imageParams;
+            % Legacy protocols resolve SupportData relative to the project.
             cd(app.taskPath);
-        
 
             % MOVE THE GUI OFF OF THE VISUAL STIMULUS SCREEN TO THE CONSOLE SCREEN
             % THIS IS CHANGED IN PROTOCOL SETTINGS AND IS NOT A NECESSARY SETTING
@@ -648,33 +521,13 @@ classdef MarmoV6 < matlab.apps.AppBase
             % OPEN THE PTB SCREEN
             app.A = marmoview.openScreen(app.S,app.A);
         
-            % INITIALIZE THE PROTOCOL
-            % TODO: Dynamic calls
-        %     protocols.(app.S.protocol_class)
-            cmd = sprintf('app.PR = %s(app.A.window);',app.S.protocol_class);
-            eval(cmd);   %Establishes the PR object
-        
-            %***************
-            % GENERATE DEFAULT TRIALS LIST
+            app.PR = feval(app.S.protocol_class,app.A.window);
             app.PR.generate_trialsList(app.S,app.P);
-            %*****************
-            app.PR.initFunc(app.S, app.P);
-            %***************
-        
-            % ALSO GENERATE A BACKGROUND IMAGE VIEWER PROTOCOL
-            %********* Setup Image Viewer Protocol ******************
-            % TODO: Don't change directories
-            cd(app.settingsPath);
-            [app.SI,app.PI] = BackImage;
-            cd(app.taskPath);
-            % INITIALIZE THE Back Image Protocol
+            app.PR.initFunc(app.S,app.P);
             app.PRI = protocols.PR_BackImage(app.A.window);
             app.PRI.generate_trialsList(app.SI,app.PI);
-            app.PRI.initFunc(app.SI, app.PI);
-            %***************
-        
-            %*****************************************
-        
+            app.PRI.initFunc(app.SI,app.PI);
+
             % INITIALIZE THE TASK CONTROLLER FOR THE TRIAL
             app.FC.initialize(app.A.window, app.P, app.C, app.S);
         
@@ -685,21 +538,8 @@ classdef MarmoV6 < matlab.apps.AppBase
             set(app.OutputSubjectEdit,'Value',app.outputSubject);
             app.outputDate = char(datetime('today', 'format', 'ddMMyy'));
             set(app.OutputDateEdit,'Value',app.outputDate);
-            i = 0; app.outputSuffix = '00';
-            % Generate the file name
-            app.A.outputFile = strcat(app.outputPrefix,'_',app.outputSubject,...
-                '_',app.outputDate,'_',app.outputSuffix,'.mat');
-            % If the file name already exists, iterate the suffix to a nonexistant file
-            while exist(fullfile(app.outputPath,app.A.outputFile),'file') %exist([app.outputPath app.A.outputFile],'file')
-                i = i+1; app.outputSuffix = num2str(i,'%.2d');
-                app.A.outputFile = strcat(app.outputPrefix,'_',app.outputSubject,...
-                    '_',app.outputDate,'_',app.outputSuffix,'.mat');
-            end
-        
-
-
-        %TODO: DO WE NEED THIS BLOCK (.init) IF EVERYTHING GETS INITIALISED
-        %ON FIRST CALL ALREADY
+            [app.A.outputFile,app.outputSuffix] = marmoview.nextRecordingName( ...
+                app.outputPath,app.outputPrefix,app.outputSubject,app.outputDate);
 
             % --- initialize inputs
             % This should start recording on the eye trackers / make sure
@@ -728,25 +568,16 @@ classdef MarmoV6 < matlab.apps.AppBase
             app.TrialMaxText.Text = num2str(app.A.finish);
             app.TrialMaxEdit.Value = '';
         
-            % Get strings for the parameters list
-            app.pNames = fieldnames(app.P);         % pNames are the actual parameter names
-            app.pList = cell(size(app.pNames,1),1); % pList is the list of parameter names with values
-            for i = 1:size(app.pNames,1)
-                pName = app.pNames{i};
-                tName = sprintf('%s = %2g',pName,app.P.(pName));
-                app.pList{i,1} = tName;
-                %app.pList{i,1} = app.pNames{i};
-                app.iList{i,1} = i;%app.P.(pName);
+            app.pNames = fieldnames(app.P);
+            app.pList = cell(size(app.pNames));
+            app.Parameters.ItemsData = [];
+            refreshParameters(app);
+            app.Parameters.ItemsData = 1:numel(app.pNames);
+            if ~isempty(app.pNames)
+                app.Parameters.Value = 1;
+                showParameter(app);
             end
-        
-            % add parameters to GUI
-            app.Parameters.Items        = app.pList;%app.pList;
-            app.Parameters.ItemsData    = app.iList;%
-            % For the highlighted parameter, provide a description and editable value
-            %app.Parameters.Value = app.Parameters.Items{1};
-            app.ParameterText.Text = app.S.(app.pNames{1});
-            app.ParameterEdit.Value = num2str(app.P.(app.pNames{1}));
-        
+
             % UPDATE ACCESS TO CONTROLS
             app.RunTrial.Enable = 'on';
             app.FlipFrame.Enable = 'On';
@@ -799,31 +630,18 @@ classdef MarmoV6 < matlab.apps.AppBase
             %create a dummy figure so that uigetfile doesn't minimize our GUI
             decoy = figure('Position', [-100 -100 0 0]); 
 
-            % Have user select the file
-            app.settingsFile = uigetfile([app.settingsPath filesep]);
-            delete(decoy); %delete the dummy figure
-
-            % Show the selected outputfile
-            if app.settingsFile ~= 0
-                set(app.SettingsFile,'Text',app.settingsFile);
+            [file,folder] = uigetfile(fullfile(app.settingsPath,'*.m'));
+            delete(decoy);
+            if isequal(file,0), return; end
+            app.settingsPath = folder;
+            app.settingsFile = file;
+            app.SettingsFile.Text = file;
+            ready = ~strcmp(app.outputSubject,'none') && ~isempty(app.outputSubject);
+            app.Initialize.Enable = ready;
+            if ready
+                tstring = 'Ready to initialize protocol...';
             else
-            % Or no outputfile if cancelled selection
-                set(app.SettingsFile,'Text','none');
-                app.settingsFile = 'none';
-            end
-
-            % If file exists, then we can get the protocol initialized
-            if exist(app.settingsFile,'file')
-                if (strcmp(app.outputSubject,'none'))
-                   set(app.Initialize,'Enable',0);
-                   tstring = 'Please select SUBJECT NAME >>>';
-                else
-                   set(app.Initialize,'Enable',1);
-                   tstring = 'Ready to initialize protocol...';
-                end
-            else
-                set(app.Initialize,'Enable',0);
-                tstring = 'Please select a settings file...';
+                tstring = 'Please select SUBJECT NAME >>>';
             end
 
             % Regardless, update status
@@ -840,26 +658,19 @@ classdef MarmoV6 < matlab.apps.AppBase
 
         % Button pushed function: RunTrial
         function RunTrialButtonPushed(app, event)
-            % SET THE TASK TO RUN
-            app.runTask = true;
-            
-            %********* store what is the current EyeTrace to plot, based on
-            %********* what protocol is most recently called (image or other)
-            if ~app.runImage
-                app.lastRunWasImage = false;
-            else
-                app.lastRunWasImage = true;
+            file = fullfile(app.outputPath,app.A.outputFile);
+            try
+                marmoview.prepareRecording(file,app.S,app.A.j);
+                app.recordingPath = file;
+            catch err
+                uialert(app.MarmoV6UIFigure,err.message,'Recording setup');
+                return
             end
-            %****************************
-            
-            % SET TASK LIGHT TO GREEN
+
+            % Lock session settings while the trial loop owns the devices.
+            app.runTask = true;
+            app.lastRunWasImage = app.runImage;
             ChangeLight(app, app.TaskLight,[0 1 0]);
-            %*********
-            
-            %****** NOTE, maybe you can turn off some graphics figure features
-            %******  like resize and move functions in the future
-            
-            %****** Gray out controls so it is clear you can't press them
             app.RunTrial.Enable = 'Off';
             app.FlipFrame.Enable ='Off';
             app.Background_Image.Enable = 'Off';
@@ -869,39 +680,15 @@ classdef MarmoV6 < matlab.apps.AppBase
             app.ChooseSettings.Enable = 'Off';
             app.Initialize.Enable = 'Off';
             app.OutputPrefixEdit.Enable = 'Off';
-            % app.OutputSubjectEdit.Enable = 'Off';
             app.OutputDateEdit.Enable = 'Off';
             app.OutputSuffixEdit.Enable = 'Off';
-            %********** even more turned off
             app.Parameters.Enable = 'Off';
             app.TrialMaxEdit.Enable = 'Off';
             app.JuiceVolumeEdit.Enable = 'Off';
             app.ChooseSettings.Enable = 'Off';
             app.Initialize.Enable = 'Off';
             app.ParameterEdit.Enable = 'Off';
-            %********* Optional Turn Offs *****************
-            %****** These might remain on for calib eye
-            %     if ( isfield(app.P,'InTrialCalib') && (app.P.InTrialCalib == 1) && ...
-            %             (~app.S.DummyEye) )  %dont allow calibration if dummy screen (use mouse)
-            %       if ~app.S.DummyEye
-            %          EnableEyeCalibration(handles,'On');
-            %       else
-            %          EnableEyeCalibration(handles,'Off');
-            %          app.GraphZoomIn.Enable = 'On';
-            %          app.GraphZoomOut.Enable = 'On';
-            %       end
-            %       UpdateEyeText(handles);
-            %     else
-            %       EnableEyeCalibration(handles,'Off');
-            %       UpdateEyeText(handles);
-            %     end
-            if isfield(app.P,'InTrialCalib') && (app.P.InTrialCalib == 1)
-                %dont allow calibration if dummy screen (use mouse)
-            %       if ~app.S.DummyEye
-            %          EnableEyeCalibration(handles,'On');
-            %       else
-                                
-%                 EnableEyeCalibration(app,'Off');
+            if isfield(app.P,'InTrialCalib') && app.P.InTrialCalib==1
                 EnableEyeCalibration(app,'On');
                 app.GraphZoomIn.Enable = 'On';
                 app.GraphZoomOut.Enable = 'On';
@@ -910,71 +697,34 @@ classdef MarmoV6 < matlab.apps.AppBase
               EnableEyeCalibration(app,'Off');
               UpdateEyeText(app);
             end
-            
-            %********** leave the pause button functioning **
             app.PauseTrial.Enable = 'On';
-            %***********************************************
-            
-            % TODO: do we want to log data when MarmoV6 is paused
-            % unpause the inputs
+
+            % Pause inputs on both normal return and exception.
+            pauseGuard = onCleanup(@() pauseInputs(app));
             for i = 1:numel(app.inputs)
                 app.inputs{i}.unpause(app.inputs{i});
             end
-            
-            %********************************
-            
-            % UPDATE GUI STATUS
             set(app.StatusText,'Text','Protocol trials are running.');
-            
-            % RESET THE JUICER COUNTER BEFORE ENTERING THE RUN LOOP
             app.A.juiceCounter = 0;
-%             % UPDATE THE HANDLES
-%             guidata(hObject,handles); drawnow;
-            
-            % MOVE TASK RELATED STRUCTURES OUT OF HANDLES FOR THE RUN LOOP -- this way
-            % if a callback interrupts the run task function, we can update any changes
-            % the interrupting callback makes to handles without affecting those task
-            % related structures. E.g. we can run the task using parameters as they
-            % were at the start of the trial, while getting ready to cue any changes
-            % the user made on the next trial.
-            A = app.A;   % these structs are small enough we will pass them
+
+            % Snapshot session state. Process callback changes at explicit synchronization points.
+            A = app.A;
             if ~app.runImage
-                S = app.S;   % as arguments .... don't make them huge ... larger
-                P = app.P;   % data should stay in D, or inside the PR or FC objects
+                S = app.S;
+                P = app.P;
             else
-                S = app.SI;  % pull other arguments for image protocol
+                S = app.SI;
                 P = app.PI;
             end
-            % IF NOT DATA FILE OPENED, CREATE AND INSERT S Struct first
-            %****** ONCE OPENED, YOU ONLY APPEND TO THAT FILE EACH TRIAL NEW DATA
-            if ~exist(A.outputFile)
-                save(fullfile(app.outputPath, A.outputFile),'S');     % save settings struct to output file
-            end
-            
-            %****** pass in any updated calibration params (can calib when paused!)
             app.FC.update_eye_calib(A.c,A.dx,A.dy);
-            %****** also, check if user turned on showEye during a pause
-            app.FC.update_args_from_Pstruct(P);  %showEye, eyeIntensity, eye Radius, ...
-            %*********************************
-            
-            % RUN TRIALS
+            app.FC.update_args_from_Pstruct(P);
             CorCount = 0;   % count consecutive correct trials (for BackImage interleaving)
             SetRunBack = 0; % flag for swapping to interleaved image trials and back
-            %*******
-            
+
+            % Trial loop. Only complete trials advance the recording index.
             while app.runTask && A.j <= A.finish
-                % 'pause', 'drawnow', 'figure', 'getframe', or 'waitfor' will allow
-                % other callbacks to interrupt this run task callback -- be aware that
-                % if handles aren't properly managed then changes either in the run
-                % loop or in other parts of the GUI may be out-of-sync. Nothing changes
-                % to GUI-wide handles until the local callback puts them there. If
-                % other callbacks change handles, and they are not brought into this
-                % callback, then those changes are lost when this run loop updates that
-                % app. This concept is explained further right below during the
-                % nextCmd handles management.
-            
-                %******* Check if automatic interleaving of BackImage trials
-                %******* and set the trial accordingly
+
+                % Interleaved images use their own settings and parameters.
                 if isfield(app.P,'CycleBackImage')
                     if app.P.CycleBackImage > 0
                         if ~mod((CorCount+1),app.P.CycleBackImage)
@@ -985,244 +735,124 @@ classdef MarmoV6 < matlab.apps.AppBase
                         end
                     end
                 end
-            
-                %*****************************
+
+                % Save the generator state before the protocol selects its next trial.
                 P.rng_before_trial = rng(); % save current state of the random number generator
-            
-                % set which protocol to use
-                %     if isa(PR, 'protocols.protocol')
-                %         PR = copy(PR); % unlink PR from app.PR
-                %     end
-                % TODO: does this still make sense
                 if app.runImage
                     PR = app.PRI;
                 else
                     PR = app.PR;
                 end
-            
-            
-                % EXECUTE THE NEXT TRIAL COMMAND
                 P = PR.next_trial(S,P);
-            
-                % UPDATE IN CASE JUICE VOLUME WAS CHANGED USING A PARAMETER
-                % TODO: Does this make sense anymore: app.A and A are the
-                % same handle now
                 if app.A.juiceVolume ~= A.juiceVolume
                     app.A.juiceVolume = A.juiceVolume;
                 end
-            
-                % UPDATE HANDLES FROM ANY CHANGES DURING NEXT TRIAL -- IF THIS ISN'T
-                % DONE, THEN THE OTHER CALLBACKS WILL BE USING A DIFFERENT HANDLES
-                % STRUCTURE THAN THIS LOOP IS
+                pause(.001);
 
-                % TODO: NEED TO CLARIFY HOW .MLAPP GUI HANDLES THIS!!!
-%                 guidata(hObject,handles);
-
-
-                % ALLOW OTHER CALLBACKS INTO THE QUEUE AND UPDATE HANDLES --
-                % HERE, HAVING UPDATED ANY RUN LOOP CHANGES TO HANDLES, WE LET OTHER
-                % CALLBACKS DO THEIR THING. WE THEN GRAB THOSE HANDLES SO THE RUN LOOP
-                % IS ON THE SAME PAGE. FORTUNATELY, IF A PARAMETER CHANGES IN HANDLES,
-                % THAT WON'T AFFECT THE CURRENT TRIAL WHICH IS USING 'P', NOT app.P
-                pause(.001); %handles = guidata(hObject);
-            
-                %******** IMPLEMENT DEFAULT RUN TRIAL HERE DIRECTLY **********
-                %***** Note, PR will refer to the PROTOCOL object ************
+                % Prepare the state plot and identify time-sensitive states.
                 [FP,TS] = PR.prep_run_trial();
-            
                 app.FC.set_task(FP,TS);  % load values into class for plotting (FP)
-                                            % and to label TimeSensitive states (TS)
-            
-                %Eyetracking input object should
-                %already be set up
                 app.eyetrack.readinput();
                 [ex,ey] = app.eyetrack.getgaze();
                 pupil = app.eyetrack.getpupil();
-            
-            
-                %******* This is where to perform TimeStamp Syncing (start of trial)
+
+                % Synchronize device messages with the initial flip.
                 STARTCLOCK = app.FC.prep_run_trial([ex,ey],pupil);
                 STARTCLOCKTIME = GetSecs;
-            
-                %THIS IS AN INPUT STROBE: NEED TO SEND A MESSAGE TO THE EYETRACKERS / INPUTS
                 for i=1:length(app.inputs)
                     app.inputs{i}.starttrial(STARTCLOCK,STARTCLOCKTIME);
-                    %app.inputs{i}.starttrial(app.inputs{i},STARTCLOCK,STARTCLOCKTIME);
                 end
-            
-                 % TODO: OUTPUT STROBING GOES HERE
                 for i=1:length(app.outputs)
                     app.outputs{i}.starttrial(STARTCLOCK,STARTCLOCKTIME);
                 end
-            
-            
-                %%%%% Start trial loop %%%%%
+
+                % Frame loop. Keep file operations and parameter formatting outside this loop.
                 rewardtimes = [];
                 runloop = 1;
-                %****** added to control when juice drop is delivered based on graphics
-                %****** demands, drop juice on frames with low demands basically
                 screenTime = GetSecs;
                 frameTime = (0.5/app.S.frameRate);
                 holdrop = 0;
                 dropreject = 0;
-                %**************
                 while runloop
-            
+
+                    % Sample inputs against the state before the update.
                     state = PR.get_state();
-            
-                    %%%%% GET INPUT VALUES %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-                    % TODO: THIS SHOULD ALSO BE WHERE IT CHECKS IF IT
-                    % ALREADY HAS INPUTS (i.e., for replay)
                     for i=1:length(app.inputs)
-                        %Load other inputs here?
                         app.inputs{i}.readinput(app.inputs{i});
                     end
-
-                    %Would be good to choose which eye is being tracked
-                    %here
                     [ex,ey] = app.eyetrack.getgaze();
                     pupil = app.eyetrack.getpupil();
-                    
-                    %Add call to pull eyetracking frame number here, would
-                    %be good to store in the main Framecontrol eyedata
-                    %matrix
-                    %eyeframe = app.eyetrack.getframe();
-            
-                    % can we pass a state handle of some sort without overhead?
                     [currentTime,x,y] = app.FC.grabeye_run_trial(state,[ex,ey],pupil);
-                    % TODO: this is the place where from these point on, 
-                    % values are locked in andeverything should be determined
-                    %**********************************
-                        
-                    %%%% BALISTIC FROM HERE ON %%%%%%%%%%%%%%%%%%%%%%%%%%
-            
-                    % THIS IS THE MAIN PROTOCOL STATE UPDATE METHOD
-                    %"DROP" is a droplet of juice, reward based on on state
-                    %and state update 
+
+                    % Let the protocol draw and let inputs contribute reward requests.
                     drop = PR.state_and_screen_update(currentTime,x,y,app.inputs);
-            
-            
-                    %Additional independant rewards based on inputs (eg treadmill
-                    %distance)
                     for i=1:length(app.inputs)
                         drop = app.inputs{i}.afterFrame(currentTime, drop);
                     end
-                    
-                    %disp(drop)
-            
-                    %******* before the next screen flush (since drop command takes time). only deliver drop if there is alot of time
-                    % Don't give a drop of juice if it will drop a frame
+
+                    % Defer a reward when too little frame time remains.
                     if ( drop > 0)
                         holdrop = 1;
                         dropreject = 0;
                     end
-            
                     if  (holdrop > 0)
                         droptime = GetSecs;
                         if ( (droptime-screenTime) < frameTime) || (dropreject > 12)
                             holdrop = 0;
+
+                            % Frame loop. Keep file operations and parameter formatting outside this loop.
                             rewardtimes = [rewardtimes droptime];
                             app.reward.deliver();
                         else
                             dropreject = dropreject + 1
                         end
                     end
-            
-                    %Update state value after running stim gen (6/9/2025)
+
+                    % Read the state again so the flip log reflects the image just drawn.
                     state = PR.get_state();
 
-                    %**********************************
-                    % EYE DISPLAY (SHOWEYE), SCREEN FLIP, and
-                    % ANY GUI UPDATING (if not time sensitive states)
+                    % Flip using the updated state. Only yield in non-critical states.
                     [updateGUI,screenTime] = app.FC.screen_update_run_trial(state);
-            
-                    %********* returns the time of screen flip **********
-                    % TODO, need to know if this makes sense in appd format
                     if updateGUI
                         drawnow;  % regrettable that this has to be included to grab the pause button hit
-                        % Update any changes made to the calibration
-                        %handles = guidata(hObject);
-                        %*** pass update back into task controller
                         A.c = app.A.c;
                         A.dx = app.A.dx;
                         A.dy = app.A.dy;
                         [A.c,A.dx,A.dy] ;
                         app.FC.update_eye_calib(A.c,A.dx,A.dy);
                     end
-            
                     runloop = PR.continue_run_trial(screenTime);
                 end
-            
-                % TODO: END OF TRIAL SEND ALL MESSAGES
-                %******** Update eye trace window before ITI start
+
+                % Blank the display before sending end-of-trial messages.
                 ENDCLOCK = app.FC.last_screen_flip();   % set screen to gray, trial over, start ITI
                 ENDCLOCKTIME = GetSecs;
-            
-                % TODO: LOOP OVER INPUTS AND OUTPUTS AND STROBE SPECIFIC EVENTS
-            
-                % THIS IS AN INPUT STROBE: NEED TO SEND A MESSAGE TO THE EYETRACKERS / INPUTS
                 for i=1:length(app.inputs)
                     app.inputs{i}.endtrial((app.inputs{i}),ENDCLOCK,ENDCLOCKTIME);
                 end
-            
-                 % TODO: OUTPUT STROBING GOES HERE
                 for i=1:length(app.outputs)
                     app.outputs{i}.endtrial(ENDCLOCK,ENDCLOCKTIME);
                 end
-            
-            
-            
-                %******** Any final clean-up for PR in the trial
+
+                % Let the protocol finish, then update the plots during the intertrial interval.
                 Iti = PR.end_run_trial();
-            
-                %*************************************************************
-                % PLOT THE EYETRACE and enforce an ITI interval
                 itiStart = GetSecs;
-            
-                %subplot(app.EyeTrace); hold off;  % clear old plot
-                %axes(app.EyeTrace)
                 hold(app.EyeTrace,'off')
                 PR.plot_trace(app); hold(app.EyeTrace,'on')%hold on; % command to plot on eye traces
-            
                 app.FC.plot_eye_trace_and_flips(app);  %plot the eye traces
-            
-                % eval(app.plotCmd);
                 while (GetSecs < (itiStart + Iti))
                     drawnow;   % grab GUI events while running ITI interval
-                    %handles = guidata(hObject);
                 end
-                %*************************************
-            
-                % UPDATE HANDLES FROM ANY CHANGES DURING RUN TRIAL
-                %guidata(hObject,handles);
-                % ALLOW OTHER CALLBACKS INTO THE QUEUE AND UPDATE HANDLES
-                pause(.001); %handles = guidata(hObject);
-            
-                % SKETCH OF MY DATA SOLUTION HERE
-                %  D should be a struct that stores per trial data (not everything)
-                %    D.P has trial parameters (struct)
-                %    D.eyeData has the eye trace (matrix)
-                %    D.PR has feedback from the protocol (struct)
-                %       if the protocol is complicated (rev cor), this could be large
-                %       for example, might list every stim shown per frame in trial
-                %    D.C has the eye calibration (struct)
-                % ******************************
-                %  In this scenario, the PR.end_plots does not get D at all.
-                %  What does that mean, if your PR wants to plot stats over trials
-                %  then it must store its own internal D with that information in
-                %  a list .... so the experimenter needs to police this function.
-                %  It will get the P struct and A each trial and can update then.
-            
-                %********* Some Data is uploaded automatically from Task Controller
+                pause(.001);
+
+                % Assemble the legacy trial record before advancing the counter.
                 D = struct;
                 D.P = P; % THE TRIAL PARAMETERS
                 D.STARTCLOCKTIME = STARTCLOCKTIME;
                 D.ENDCLOCKTIME = ENDCLOCKTIME;
                 D.STARTCLOCK = STARTCLOCK;
                 D.ENDCLOCK = ENDCLOCK;
-            
                 D.PR = PR.end_plots(P,A);   %if critical trial info save as D.PR
-            
                 if ~app.runImage
                     D.PR.name = app.S.protocol;
                     if (D.PR.error == 0)
@@ -1231,59 +861,36 @@ classdef MarmoV6 < matlab.apps.AppBase
                 else
                     D.PR.name = 'BackImage';
                 end
-            
                 D.eyeData = app.FC.upload_eyeData();
                 [c,dx,dy] = app.FC.upload_C();
                 D.c = c;
                 D.dx = dx;
                 D.dy = dy;
                 D.rewardtimes = rewardtimes;    % log the time of juice pulses
-                D.juiceButtonCount = app.A.juiceCounter; % SUPPLEMENTARY JUICE DURING THE TRIAL
-                D.juiceVolume = app.A.juiceVolume; % THE VOLUME OF JUICE PULSES DURING THE TRIAL
-                %D.juiceUnits = app.A.juiceUnits; % THE units OF JUICE PULSES DURING THE TRIAL
-            
-                %Save all inputs and outputs
-                D.inputs = (app.inputs); % do we need to use the copy function?
-                D.outputs = (app.outputs); %
-            
-                %Save Calibration, it can change per trial
-                D.C=    app.C; %currently used calib.
+                D.juiceButtonCount = app.A.juiceCounter;
+                D.juiceVolume = app.A.juiceVolume;
+                D.inputs = (app.inputs);
+                D.outputs = (app.outputs);
+                D.C=    app.C;
                 app.A.c=app.FC.c;
                 UpdateEyeText(app);
-                UpdateEyePlot(app);  
-            
-                %***************
-                % SAVE THE DATA
-                % here is a place to think as well ... what is the best way to save D?
-                % can we append to a Matlab file only those parts news to the trial??
-                % cd(app.outputPath);             % goto output directory
-                Dstring = sprintf('D%d',A.j);       % will store trial data in this variable
-                eval(sprintf('%s = D;',Dstring));   % set variable
-                save(fullfile(app.outputPath, A.outputFile),'-append','S',Dstring);   % append file
-                % cd(app.taskPath);               % return to task directory
-            
-                eval(sprintf('clear %s;',Dstring));
-                clear D;                 % release the memory for D once saved
-                %************** END OF THE TRIAL DATA SECTION *************************
-            
-                % UPDATE TRIAL COUNT AND FINISH NUMBER
+                UpdateEyePlot(app);
+
+                % Commit the completed trial before publishing the next trial number.
+                marmoview.appendTrial(file,S,A.j,D);
+                clear D
                 A.j = A.j+1;
                 app.TrialCountText.Text = num2str(A.j-1);
-            
                 if ~app.runOneTrial
                     A.finish = app.A.finish;
                     app.TrialMaxText.Text = num2str(A.finish);
                 end
-            
-                % UPDATE IN CASE JUICE VOLUME WAS CHANGED DURING END TRIAL
-                % TODO: HANDLE ALL FEEDBACK HERE
-            
                 if app.A.juiceVolume ~= A.juiceVolume
                     fprintf(A.pump,['0 VOL ' num2str(A.juiceVolume/1000)]);
                     set(app.JuiceVolumeText,'Text',[num2str(A.juiceVolume) A.juiceUnits]);
                 end
-            
-                % UPDATE THE TASK RELATED STRUCTURES IN CASE OF LEAVING THE RUN LOOP
+
+                % Return session state and protocol-specific changes to the GUI.
                 app.A = A;
                 if ~app.runImage
                     app.S = S;
@@ -1292,8 +899,8 @@ classdef MarmoV6 < matlab.apps.AppBase
                     app.SI = S;
                     app.PI = P;
                 end
-            
-                %****** if it was an interleave Image trial, set it back proper
+
+                % Restore the main protocol after an interleaved image.
                 if (SetRunBack == 1)
                     app.runImage = false;
                     SetRunBack = 0;
@@ -1301,62 +908,16 @@ classdef MarmoV6 < matlab.apps.AppBase
                     P = app.P;
                     CorCount = 0;
                 end
-            
-                %************************************
-            
-                % UPDATE THE PARAMETER LIST TO SHOW THE NEXT TRIAL PARAMETERS
-                % NOTE, if running background image it is not listing the params
-                %  but rather than main protocols params, in P struct, not PI struct
-                for i = 1:size(app.pNames,1)
-                    pName = app.pNames{i};
-                    tName = sprintf('%s = %2g',pName,app.P.(pName));
-                    app.pList{i,1} = tName;
-                end
-                set(app.Parameters,'Items',app.pList);
-            
-                % UPDATE THE HANDLES STRUCTURE FROM ALL OF THESE CHANGES
-                %guidata(hObject,handles);
-
-                % ALLOW OTHER CALLBACKS INTO THE THE QUEUE. IF PARAMETERS ARE CHANGED
-                % BY CHANCE THIS LATE IN THE LOOP, THEY WILL NOT BE CHANGED UNTIL
-                % REACHING THE END OF THE NEXT TRIAL, BECAUSE P HAS ALREADY BEEN
-                % ESTABLISHED FOR THE NEXT TRIAL. IF YOU EXIT THE LOOP, THOUGH, THEN P
-                % WILL BE UPDATED BY ANY CHANGES TO THE HANDLES
-                pause(.001); %handles = guidata(hObject);
-            
-                % STOP RUN TASK IF SET TO DO SO
+                refreshParameters(app);
+                pause(.001);
                 if app.stopTask || app.runOneTrial
                     app.runTask = false;
                 end
             end
-            
-            
-            % app.eyetrack.pause();
-            %%%
-            % TODO: make sure this pause method exists
-            for i = 1:numel(app.inputs)
-                app.inputs{i}.pause();
-            end
-            %******************************
-            
-            % NO TASK RUNNING FLAGS SHOULD BE ON ANYMORE
-            app.runTask = false;
-            app.stopTask = false;
-            
-            % UPDATE THE PARAMETERS LIST IN CASE OF ANY CHANGES MADE AFTER RUNNING THE
-            % END TRIAL COMMAND
-            for i = 1:size(app.pNames,1)
-                pName = app.pNames{i};
-                tName = sprintf('%s = %2g',pName,app.P.(pName));
-                app.pList{i,1} = tName;
-            end
-            app.Parameters.Items = app.pList;
-            
-            %********* TURN GUI BACK ON
-            % set(jWindow,'Enable',1);  %turns off everything, figure is halted
-            
-            %********* Optional Turn Offs *****************
-            %****** Gray out controls so it is clear you can't press them
+
+            % Pause devices before re-enabling trial controls.
+            clear pauseGuard
+            refreshParameters(app);
             app.RunTrial.Enable = 'On';
             app.FlipFrame.Enable = 'On';
             app.Background_Image.Enable = 'On';
@@ -1364,35 +925,30 @@ classdef MarmoV6 < matlab.apps.AppBase
             app.CloseGui.Enable = 'On';
             app.ClearSettings.Enable = 'On';
             app.OutputPrefixEdit.Enable = 'Off';
-            % app.OutputSubjectEdit.Enable = 'On';
             app.OutputDateEdit.Enable = 'Off';
             app.OutputSuffixEdit.Enable = 'Off';
-            %********** even more turned off
             app.Parameters.Enable = 'On';
             app.TrialMaxEdit.Enable = 'On';
             app.JuiceVolumeEdit.Enable = 'On';
             app.ChooseSettings.Enable = 'Off';
             app.Initialize.Enable = 'Off';
             app.ParameterEdit.Enable = 'On';
-            
-            %********* Optional Turn Offs *****************
-            %****** These might remain on for calib eye
-            % TODO: check this
-            %     if ~app.S.DummyEye
-            %     EnableEyeCalibration(handles,'On');
-            %     end
-            
-            %********** leave the pause button functioning **
             set(app.PauseTrial,'Enable','Off');
-            
-            %***********************************************
             UpdateEyeText(app);
-            
-            % UPDATE GUI STATUS
             app.StatusText.Text = 'Protocol is ready to run trials.';
-            % SET TASK LIGHT TO RED
             ChangeLight(app, app.TaskLight,[1 0 0]);
-                       
+        end
+
+        function pauseInputs(app)
+            app.runTask = false;
+            app.stopTask = false;
+            app.runImage = false;
+            app.CloseGui.Enable = 'On';
+            app.ClearSettings.Enable = 'On';
+            app.PauseTrial.Enable = 'Off';
+            for i = 1:numel(app.inputs)
+                app.tryCleanup(class(app.inputs{i}),@() app.inputs{i}.pause());
+            end
         end
 
         % Button pushed function: ClearSettings
@@ -1470,6 +1026,7 @@ classdef MarmoV6 < matlab.apps.AppBase
             A.DataPlot3 = app.DataPlot3;
             A.DataPlot4 = app.DataPlot4;
             A.outputFile = 'none';
+            app.recordingPath = '';
             
             % Reset structures
             app.A = A;
@@ -1492,7 +1049,7 @@ classdef MarmoV6 < matlab.apps.AppBase
             app.ChooseSettings.Enable = 'On';
             % Initialize is only available if the settings file exists
             app.settingsFile = get(app.SettingsFile,'Text');
-            if ~exist([app.settingsPath app.settingsFile],'file')
+            if ~isfile(fullfile(app.settingsPath,app.settingsFile))
                 app.Initialize.Enable = 'off';
                 tstring = 'Please select a settings file...';
             else
@@ -1526,62 +1083,52 @@ classdef MarmoV6 < matlab.apps.AppBase
         end
 
         % Button pushed function: CloseGui
-        function CloseGuiButtonPushed(app, event)
-            % Close all screens from ptb
-            sca;
-            % If Data File Open, condense appended D's into one struct ****
+        function shutdownSession(app)
+            % Finish independent cleanup steps even if one device disconnects.
+            app.tryCleanup('display',@() sca());
             CondenseAppendedData(app);
-            % Close the pump
-            app.reward.report()
-            delete(app.reward); app.reward = NaN;
-        
+            app.tryCleanup('reward report',@() app.reward.report());
+            app.tryCleanup('reward device',@() delete(app.reward));
+            app.reward = NaN;
             if isfield(app.A,'c')
-                % Save any changes to the calibration
-                c = app.A.c; %#ok<NASGU>    Supressing editor errors because theses
-                dx = app.A.dx; %#ok<NASGU>  variables are being saved
-                dy = app.A.dy; %#ok<NASGU>
-            %     if ~app.S.DummyEye
-            %         save(fullfile(app.supportPath, 'MarmoViewLastCalib.mat'),'c','dx','dy');
-            %     end
-    
-                Calibfname=[(app.eyetrackername) '_' app.outputSubject '_Calib.mat'];
-                save(fullfile(app.supportPath,'Calibrations',Calibfname),'c','dx','dy');
+                app.tryCleanup('eye calibration',@() saveCalibration(app));
             end
+            for i = 1:numel(app.inputs)
+                app.tryCleanup(class(app.inputs{i}),@() app.inputs{i}.close());
+            end
+            for i = 1:numel(app.outputs)
+                app.tryCleanup(class(app.outputs{i}),@() app.outputs{i}.close());
+            end
+            app.tryCleanup('IOPort',@() IOPort('CloseAll'));
+        end
 
-            %CLOSE ALL INPUTS AND OUTPUTS
-            for i=1:length(app.inputs)
-                app.inputs{i}.close;
-            end
-        
-            for i=1:length(app.outputs)
-                app.outputs{i}.close;
-            end
-        
+        function saveCalibration(app)
+            folder = fullfile(app.supportPath,'Calibrations');
+            if ~isfolder(folder), mkdir(folder); end
+            name = [app.eyetrackername '_' app.outputSubject '_Calib.mat'];
+            c = app.A.c;
+            dx = app.A.dx;
+            dy = app.A.dy;
+            save(fullfile(folder,name),'c','dx','dy');
+        end
 
-            IOPort('CloseAll')
+        function tryCleanup(~,label,action)
+            try
+                action();
+            catch err
+                warning('MarmoV6:CleanupFailed','Could not finish %s. %s',label,err.message);
+            end
+        end
+
+        function CloseGuiButtonPushed(app, event)
+            shutdownSession(app);
             % Close the gui window
             close(app.MarmoV6UIFigure);
         end
 
         % Button pushed function: Calib_Screen
         function Calib_ScreenButtonPushed(app, eventdata)
-            % If a bkgd parameter exists, flip frame with background color value
-            % Screen('FillRect',app.A.window,uint8(0));
-            % Screen('Flip',app.A.window);
-            app.runImage = true;
-            app.runOneTrial = true; % keep running till paused, or true stop at one
-            hold_dir = app.SI.ImageDirectory;
-            app.PRI.load_image_dir(['SupportData',filesep,'ForagePoint']);
-            %guidata(hObject,handles);
-            %RunTrial_Callback(app,eventdata)
-            app.RunTrial.ButtonPushedFcn(app, eventdata)
-            % it appears if handles changed, you need to regrab it
-            % what lives in this function is the old copy of it
-            %handles = guidata(hObject);
-            %**********
-            app.runImage = false;
-            app.runOneTrial = false;
-            app.PRI.load_image_dir(hold_dir);
+            runImageTrial(app,eventdata,true);
         end
 
         % Button pushed function: CenterEye
@@ -1604,48 +1151,21 @@ classdef MarmoV6 < matlab.apps.AppBase
 
         % Value changed function: ParameterEdit
         function ParameterEditValueChanged(app, event)
-            pValue = app.ParameterEdit.Value;
-
-            % Get the new parameter value
-            %pValue = str2double(get(hObject,'String'));
-            % Get the parameter name
-            pName = app.pNames{get(app.Parameters,'Value')};
-            % If the parameter value is a number
-            if ~isnan(pValue)
-                % Change the parameter value
-                app.P.(pName) = str2double(pValue);
-                % Update the parameter list immediately if not in the run loop
-                if ~app.runTask
-                    tName = sprintf('%s = %2g',pName,app.P.(pName));
-                    app.pList{get(app.Parameters,'Value')} = tName;
-                    set(app.Parameters,'Items',app.pList);
-                end
-        
+            index = app.Parameters.Value;
+            if isempty(index), return; end
+            name = app.pNames{index};
+            [value,ok] = marmoview.parseParameter(app.ParameterEdit.Value);
+            if ok
+                app.P.(name) = value;
+                if ~app.runTask, refreshParameters(app); end
             else
-                % Revert the parameter text to the previous value
-                set(app.Parameters,'Items',num2str(app.P.(pName)));
+                showParameter(app);
+                app.StatusText.Text = ['Invalid numeric value for ' name '. Previous value retained.'];
             end
         end
 
-        % Value changed function: Parameters
         function ParametersValueChanged(app, event)
-
-            %No longer an index, app.Parameters.Value just spits out the
-            %ItemsData contents for that selection. Changed itemsdata to
-            %index so this still works
-            value=app.Parameters.Value;
-            if isscalar(value)
-                i = value;
-            else
-                find(app.P==value)
-            end
-
-            % Set the parameter text to a description of the parameter
-            set(app.ParameterText,'Text',app.S.(app.pNames{i}));
-            % Set the parameter edit to the current value of that parameter
-            set(app.ParameterEdit,'Value',num2str(app.P.(app.pNames{i})));
-            % Update handles structure
-            %guidata(hObject,handles);
+            showParameter(app);
         end
 
         % Button pushed function: GiveJuice
@@ -1657,7 +1177,11 @@ classdef MarmoV6 < matlab.apps.AppBase
         % Value changed function: JuiceVolumeEdit
         function JuiceVolumeEditValueChanged(app, event)
             vol=app.JuiceVolumeEdit.Value;
-            volUL = str2double(vol); % microliters
+            volUL = str2double(vol);
+            if ~isreal(volUL) || ~isfinite(volUL) || volUL<0
+                app.JuiceVolumeEdit.Value = num2str(app.A.juiceVolume);
+                return
+            end
         
             % fprintf(app.A.pump,['0 VOL ' volML]);
             app.reward.volume = volUL; % milliliters
@@ -1705,10 +1229,10 @@ classdef MarmoV6 < matlab.apps.AppBase
         % Value changed function: GainSize
         function GainSizeValueChanged(app, event)
             value = str2double(app.GainSize.Value);
-            if ~isnan(value)
+            if isreal(value) && isfinite(value)
                 app.gainSize = value;
             else
-                set(app.GainSize,'String',num2str(app.gainSize));
+                app.GainSize.Value = num2str(app.gainSize);
             end
         end
 
@@ -1816,11 +1340,10 @@ classdef MarmoV6 < matlab.apps.AppBase
         function ShiftSizeValueChanged(app, event)
             value = app.ShiftSize.Value;
             shiftSize = str2double(value);
-            if ~isnan(shiftSize)
+            if isreal(shiftSize) && isfinite(shiftSize)
                 app.shiftSize = shiftSize;
-                guidata(hObject);
             else
-                set(app.ShiftSize,'String',num2str(app.shiftSize));
+                app.ShiftSize.Value = num2str(app.shiftSize);
             end
         end
 
@@ -1846,22 +1369,8 @@ classdef MarmoV6 < matlab.apps.AppBase
 
         % Button pushed function: ResetGUI
         function ResetGUIButtonPushed(app, event)
-            % Close all screens from ptb
-            sca;
-            % If Data File Open, condense appended D's into one struct ****
-            CondenseAppendedData(app);
-            % Close the pump
-            app.reward.report()
-            delete(app.reward); app.reward = NaN;
-        
-            % Save any changes to the calibration
-            c = app.A.c; %#ok<NASGU>    Supressing editor errors because theses
-            dx = app.A.dx; %#ok<NASGU>  variables are being saved
-            dy = app.A.dy; %#ok<NASGU>
+            shutdownSession(app);
 
-            Calibfname=[(app.eyetrackername) '_' app.outputSubject '_Calib.mat'];
-            save(fullfile(app.supportPath,'Calibrations',Calibfname),'c','dx','dy');
-        
             % Clear plots
             plot(app.DataPlot1,0,0,'+k');
             plot(app.DataPlot2,0,0,'+k');
@@ -1873,16 +1382,6 @@ classdef MarmoV6 < matlab.apps.AppBase
             plot(app.EyeTrace,0,0,'+k');
             app.EyeTrace.UserData = 15; % 15 degrees of visual arc is default
             
-            %CLOSE ALL INPUTS AND OUTPUTS
-            for i=1:length(app.inputs)
-                app.inputs{i}.close;
-            end
-        
-            for i=1:length(app.outputs)
-                app.outputs{i}.close;
-            end
-        
-            IOPort('CloseAll')
             % Restart the gui window
             app.OutputSubjectEdit.Enable= "on";
             app.ChooseSettings.Enable= "on";
@@ -1896,11 +1395,11 @@ classdef MarmoV6 < matlab.apps.AppBase
             % Get the new count
             newFinal = round(str2double(value));
             % Make sure the new final trial is a positive integer
-            if newFinal > 0
+            if isreal(newFinal) && isfinite(newFinal) && newFinal > 0
                 % Update the final trial
                 app.A.finish = newFinal;
                 % Set the count
-                app.TrialMaxText.Text=num2str(value);
+                app.TrialMaxText.Text=num2str(newFinal);
             end
             % Clear the edit string
             app.TrialMaxEdit.Value='';

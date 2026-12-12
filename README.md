@@ -1,39 +1,53 @@
-# Marmoview
-MarmoV6! is the current working version of Marmoview, which runs the stimulus / behavioral protocols from [Marmolab](https://marmolab.bcs.rochester.edu/people.html) at the University of Rochester. The Huk lab, in colaboration with Jake Yates is making edits on this to expand its capabilities while (hopefully) preserving its simplicity and usability.
+# MarmoView
 
-Key idea is that there are three levels of abstraction which require different levels of coding 'hardness.' The modular design makes it easier to plug and play the same code on all rigs independant of hardware, but makes the code opaque for users.
-  - Gui: Main functions embedded in a gui that should never need to change, calls whatever hardware for inputs/outputs are available (set in MarmoViewRigSettings)
-  - Protocols: brains of an experiment, also somewhat meant to be somewhat agnostic to inputs and outputs although this is not always possible
-  - Settings: this is where the variables are initialised but can also be changed on the fly in the gui. These are meant to be changed constantly and easily
- 
-In order to allow for any possible experiment that fits into the constraints of the gui, a lot of the workhorse functions are hidden in Protocol methods. We are building a PR_tutorial.m file that has more of the gritty detail. This is all you should need to edit in order to set up a new psychophysics experiment. Basically if you find yourself needed to edit the Marmov6.m file in order to get your experiment to work, we messed up!
+MarmoView runs visual and behavioral experiments in MATLAB with Psychtoolbox.
+The [Marmolab](https://marmolab.bcs.rochester.edu/people.html) team at the
+University of Rochester developed the system. The Huk lab and Jake Yates
+have extended it for additional protocols and rigs.
 
-# Setup
-This codebase is not user friendly. If you are interested in working with it, contact [Jake Yates](yates@umd.edu) by email. In the future, he might write a wiki page on how to use it, but for now, email to set up a meeting. Before you do that though,
-follow these steps to make sure it is installed on you machine (You can run it on your laptop if you jsut want to test it).
+## Start a session
 
-### Steps
+1. Install Psychtoolbox for MATLAB and open MATLAB in the repository root.
+2. Check the active rig in [MarmoViewRigSettings.m](RigSettings/MarmoViewRigSettings.m).
+   The `laptop` profile uses a mouse for gaze, dummy feedback and a windowed
+   display. Confirm the profile before starting the app, which creates its
+   device objects at startup.
+3. Run the following in MATLAB.
 
-0. Download and install Psychtoolbox for Matlab for your machine
-1. Fork the repository. Clone that fork to you own your own machine
-2. Open matlab, change to the MarmoV6 directory and add all paths
+   ```matlab
+   addpath(genpath(pwd))
+   which MarmoV6
+   which MarmoViewRigSettings
+   MarmoV6
+   ```
 
-``` 
-addpath(genpath(pwd))
-```
-3. Edit the `MarmoViewRigSettings.m` file and switch the RigName to 'laptop', or set up your own rig. Use the existing rigs as models for this.
-4. Open the Marmoview GUI from the command window
-```
-MarmoV6
-```
-This will open the Marmoview GUI. Enter the subject name and hit enter. Then use the `SettingsFile` tab and hit `Browse` to load a protocol. Pick `Forage11_DriftingGratings` to get started.
+4. Enter a subject name, press Enter, then browse for a settings function
+   such as [Forage11_DriftingGratings](Settings/Forage11_DriftingGratings.m).
+   Click **Initialize**, review the parameters and output filename, then
+   run a short trial. **Pause** takes effect between trials.
+5. Use **Clear Settings** to finish the recording or **Close GUI** to exit.
+   Keep the raw MAT file until you have checked the condensed export.
 
-Make sure this runs. Then contact Jake.
+## Where to make a change
 
-### Debugging tricks
-If MarmoV5 crashes, close the screen with `sca` and close the GUI with `close all force`. This will get you back to the starting point.
+| Change | Start here |
+|---|---|
+| Monitor, viewing geometry, tracker, reward or synchronization hardware | [RigSettings](RigSettings/) and the matching device class in [+marmoview](+marmoview/) |
+| Trial defaults and parameter labels | [Settings](Settings/) |
+| Task states, reward decisions and protocol-specific history | [+protocols](+protocols/) |
+| Draw or replay a stimulus | [+stimuli](+stimuli/) |
+| Eye samples, frame flips and timestamps | [FrameControl](+marmoview/FrameControl.m) |
+| Session controls and trial orchestration | [MarmoV6.m](MarmoV6.m) |
+| Offline analysis | [Analysis](Analysis/) |
 
+The [session guide](Documentation/SESSION_GUIDE.md) covers the trial loop,
+file format, recovery and regression tests. For specific experiments see
+[hybrid Gabor and closure triads](Documentation/HYBRID_MAPPING.md),
+[fullscreen color gratings](Documentation/FULLSCREEN_COLOR_GRATINGS.md)
+and [color Gaborium](Documentation/COLOR_GABORIUM.md).
 
-### Aknowledgements
-Marmoview has been developed by several people over the years and is based off the synchronization schema developed for [PLDAPS](https://www.frontiersin.org/articles/10.3389/fninf.2012.00001/full)
-Jacob Yates, Sean Cloherty, Sam Nummela, Jude Mitchell
+## Acknowledgements
+
+MarmoView builds on the synchronization design of
+[PLDAPS](https://www.frontiersin.org/articles/10.3389/fninf.2012.00001/full).
+Contributors include Jacob Yates, Sean Cloherty, Sam Nummela and Jude Mitchell.

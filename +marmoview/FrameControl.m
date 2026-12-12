@@ -122,7 +122,8 @@ classdef FrameControl < matlab.mixin.Copyable & handle
             end
             o.FMAX = ceil(maxTrialSeconds * o.frameRate);
         end
-        o.FMAX = max(1, ceil(o.FMAX));
+        % Five initial samples seed the gaze indicator's moving average.
+        o.FMAX = max(5, ceil(o.FMAX));
         o.FData = nan(o.FMAX,o.FIELDS);
         o.centerPix = S.centerPix;
         o.pixPerDeg = S.pixPerDeg;
@@ -164,37 +165,15 @@ classdef FrameControl < matlab.mixin.Copyable & handle
        
         %******* if parameters are in the Pinit, use them 
         o.update_args_from_Pstruct(o.PInit);
-        
-        % Color for gaze indicator color, % purple, replace later
-        backgroundRGB = o.Bkgd(:)';
-        if isscalar(backgroundRGB)
-            backgroundRGB = repmat(backgroundRGB,[1 3]);
-        end
-        o.eyeColor = uint8(min(255,max(0, ...
-            backgroundRGB + o.eyeIntensity*[1,-1,1])));
      end  
     
      function update_args_from_Pstruct(o,P)
-        %****** NOTE, these arguments could load from the Pinit as well
-        if (isfield(P,'showEye'))
-          o.showEye = P.('showEye');
-        end
-        if (isfield(P,'eyeIntensity'))
-          o.eyeIntensity = P.('eyeIntensity');
-          backgroundRGB = o.Bkgd(:)';
-          if isscalar(backgroundRGB)
-              backgroundRGB = repmat(backgroundRGB,[1 3]);
-          end
-          o.eyeColor = uint8(min(255,max(0, ...
-              backgroundRGB + o.eyeIntensity*[1,-1,1])));
-        end
-        if (isfield(P,'Bkgd'))
-          o.Bkgd = P.('Bkgd');
-        end
-        if (isfield(P,'eyeRadius'))
-          o.eyeRadius = P.('eyeRadius');  
-        end
-        %*************************
+        if isfield(P,'showEye'), o.showEye = P.showEye; end
+        if isfield(P,'eyeIntensity'), o.eyeIntensity = P.eyeIntensity; end
+        if isfield(P,'Bkgd'), o.Bkgd = P.Bkgd; end
+        if isfield(P,'eyeRadius'), o.eyeRadius = P.eyeRadius; end
+        % Compute after both overrides, for scalar gray or RGB backgrounds.
+        o.eyeColor = uint8(min(255,max(0,o.Bkgd(:)' + o.eyeIntensity*[1,-1,1])));
      end
      
      function set_task(o,FP,TS)    % call to set private property of class
@@ -255,15 +234,12 @@ classdef FrameControl < matlab.mixin.Copyable & handle
           % GET EYE POSITION
           o.FCount = o.FCount + 1;
           k = o.FCount;
-          if (k <= o.FMAX)  %drops data if over max
-             o.FData(k,1) = currentTime;
-             o.FData(k,2) = eyepos(1);
-             o.FData(k,3) = eyepos(2);  
-             o.FData(k,4) = pupil; 
-             o.FData(k,5) = state;
-          else
-             disp('Over MAX eye data within trial, expand buffer'); 
-          end
+          if k>o.FMAX, o.growBuffer(); end
+          o.FData(k,1) = currentTime;
+          o.FData(k,2) = eyepos(1);
+          o.FData(k,3) = eyepos(2);
+          o.FData(k,4) = pupil;
+          o.FData(k,5) = state;
           x = (eyepos(1)-o.c(1)) / (o.dx*o.pixPerDeg);
           y = (eyepos(2)-o.c(2)) / (o.dy*o.pixPerDeg);
           
@@ -314,13 +290,8 @@ classdef FrameControl < matlab.mixin.Copyable & handle
             [vblTime,stimOnset, FlipTimestamp, Missed] = Screen('Flip',o.winPtr,o.FData(eyeI-1,6)+ifi/2,o.dontclear);
        end
         
-       % o.FData(eyeI,5) = state; % We want the state that was actually shown
-       % This was commented out in marmov5, why? It's set in grabeye_run_trial,
-       % but shouldn't new state be updated on flip to match state on flip ???
-       
-       % FData(:,1) has the time at begining 'currenttimes' used for
-       % stimuli generation, maybe we should leave FData(:,5) to hold state
-       % before updates and make a new column for new/flipped state
+       % Column 5 records the state at eye sampling. Column 10 records the
+       % state shown after this update. Keep both for offline alignment.
 
         o.FData(eyeI,6) = vblTime;
         o.FData(eyeI,7) = stimOnset;
@@ -334,11 +305,7 @@ classdef FrameControl < matlab.mixin.Copyable & handle
 %        Screen('FillRect',o.winPtr,o.Bkgd);
     
        %********* if not time sensitive state, allow GUI updating
-       if (~ismember(state,o.TimeSensitive))
-         updateGUI = true;
-       else
-         updateGUI = false;
-       end
+       updateGUI = ~ismember(state,o.TimeSensitive);
        %***********************************
     end
     
@@ -348,10 +315,18 @@ classdef FrameControl < matlab.mixin.Copyable & handle
           o.dy = dy;
     end
     
+    function growBuffer(o)
+        % Unexpectedly long trials should keep their eye samples and flip
+        % timestamps. Allocate in chunks only when the estimate was exceeded.
+        o.FData(o.FMAX+1:2*o.FMAX,:) = NaN;
+        o.FMAX = size(o.FData,1);
+    end
+
     function CL = last_screen_flip(o)
         % Reset the screen and leave blank for ITI
         o.FCount = o.FCount + 1;
         eyeI = o.FCount;
+        if eyeI>o.FMAX, o.growBuffer(); end
         o.draw_intertrial_backbuffer();
         FEnd = Screen('Flip',o.winPtr,GetSecs);
         o.FData(eyeI,6) = FEnd;
