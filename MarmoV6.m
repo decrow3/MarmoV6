@@ -581,6 +581,32 @@ classdef MarmoV6 < matlab.apps.AppBase
 
         % Button pushed function: Initialize
         function InitializeButtonPushed(app, event)
+            isColorGabor = strcmpi(app.settingsFile,'Forage_ColorGaborium.m');
+            if isColorGabor || strcmpi(app.settingsFile,'Forage_FullscreenColorGratings.m')
+                observers = {'sweep','T_556_563','T_543_556','T_543_563','all','human'};
+                choices = {'Red-green phenotype sweep','Marmoset 556/563 nm (Delta 7)', ...
+                    'Marmoset 543/556 nm (Delta 13)','Marmoset 543/563 nm (Delta 20)', ...
+                    'All three marmoset trichromats','Human LMS'};
+                if isColorGabor
+                    observers(1) = [];
+                    choices(1) = [];
+                end
+                [idx,ok] = listdlg('SelectionMode','single','ListSize',[340 145], ...
+                    'PromptString','Choose the color observer before calibration', ...
+                    'ListString',choices);
+                if ~ok, return; end
+                % Resolve the calibration before disabling the GUI. A missing
+                % calibration must leave the observer picker available.
+                restoreFolder = onCleanup(@() cd(app.taskPath));
+                cd(app.settingsPath);
+                try
+                    [gratingS,gratingP] = feval(app.settingsFile(1:end-2),observers{idx});
+                catch err
+                    uialert(app.MarmoV6UIFigure,err.message,'Color stimulus setup');
+                    return
+                end
+                clear restoreFolder
+            end
             % PREPARE THE GUI FOR INITIALIZING THE PROTOCOL
             %This is a big one
 
@@ -599,8 +625,13 @@ classdef MarmoV6 < matlab.apps.AppBase
             % GET PROTOCOL SETTINGS
             % TODO: DON'T Do This
             cd(app.settingsPath);
-            cmd = sprintf('[app.S,app.P] = %s;',app.settingsFile(1:end-2));
-            eval(cmd);
+            if exist('gratingS','var')
+                app.S = gratingS;
+                app.P = gratingP;
+            else
+                cmd = sprintf('[app.S,app.P] = %s;',app.settingsFile(1:end-2));
+                eval(cmd);
+            end
             app.S.subject = app.outputSubject;
             cd(app.taskPath);
         

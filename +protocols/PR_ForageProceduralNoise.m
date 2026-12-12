@@ -67,7 +67,9 @@ classdef PR_ForageProceduralNoise < protocols.protocol
        
        %******* init reward face for correct trials
        o.faceTime = P.faceTime;
-       o.Faces = stimuli.gaussimages(o.winPtr,'bkgd',S.bgColour,'gray',false);   % color images
+       faceGrey = S.bgColour;
+       if ismember(P.noisetype,[18 19]), faceGrey = P.bkgd; end
+       o.Faces = stimuli.gaussimages(o.winPtr,'bkgd',faceGrey,'gray',false);
        o.Faces.loadimages('./SupportData/MarmosetFaceLibrary.mat');
        o.Faces.position = [0,0]*S.pixPerDeg + S.centerPix;
        o.Faces.radius = round(P.faceradius*S.pixPerDeg);
@@ -473,6 +475,14 @@ classdef PR_ForageProceduralNoise < protocols.protocol
                o.hNoise.numLayouts = P.hybridLayouts;
                o.hNoise.updateTextures();
 
+           case 19 % Dense colored Gabor noise
+               o.NoiseHistory = nan(o.MaxFrame,6);
+               o.hNoise = stimuli.densegabor_color(o.winPtr,S);
+
+           case 18 % Calibrated fullscreen chromatic drift
+               o.NoiseHistory = nan(o.MaxFrame,7);
+               o.hNoise = stimuli.fullscreen_color_grating(o.winPtr,S,S.colorGratingCalibration);
+
            case 17 % Three-carrier closure triad on integer Hartley vectors
                o.NoiseHistory = nan(o.MaxFrame,23);
                o.hNoise = stimuli.hartley_closure_triad(o.winPtr, ...
@@ -678,7 +688,11 @@ classdef PR_ForageProceduralNoise < protocols.protocol
                     o.hNoise.orientationDeg = o.P.triadOrientationDeg;
                     o.hNoise.updateEveryNFrames = ceil(o.S.frameRate/o.P.noiseFrameRate);
                 end
-                o.hNoise.beforeTrial();
+                if isa(o.hNoise,'stimuli.densegabor_color')
+                    o.hNoise.beforeTrial(o.P);
+                else
+                    o.hNoise.beforeTrial();
+                end
             end
             
             %******* Plot States Struct (show fix in blue for eye trace)
@@ -954,7 +968,7 @@ classdef PR_ForageProceduralNoise < protocols.protocol
                      % Write to NoiseHistory (col 1 = time, set after Flip)
                      o.NoiseHistory(o.FrameCount, 2:(1+numel(row))) = row;
 
-                 case {15,16,17} % Explicit frame histories, normal flip timestamps
+                 case {15,16,17,18,19} % Explicit frame histories, normal flip timestamps
                      o.hNoise.afterFrame();
                      if isfield(o.S,'stereoMode') && o.S.stereoMode>0
                          Screen('SelectStereoDrawBuffer', o.winPtr, 0);
@@ -1080,6 +1094,9 @@ classdef PR_ForageProceduralNoise < protocols.protocol
     
     function keepgoing = continue_run_trial(o,screenTime)
         keepgoing = 0;
+        % The terminal flip contains no grating or probe. Keep the last
+        % displayed frame's timestamp for phase-sensitive analyses.
+        if ismember(o.noisetype,[18 19]) && o.state==4, return; end
         if (o.state < 4)
             keepgoing = 1;
         end
@@ -1227,7 +1244,21 @@ classdef PR_ForageProceduralNoise < protocols.protocol
         PR = struct;
         if isa(o.hNoise, 'stimuli.stimulus')
             PR.hNoise = copy(o.hNoise); % store noise object
-            if isa(o.hNoise, 'stimuli.densegabor_hybrid')
+            if isa(o.hNoise,'stimuli.densegabor_color')
+                PR.hNoise.win = [];
+                PR.hNoise.tex = [];
+                PR.hNoise.buffer = [];
+                PR.hNoise.drawProgram = [];
+                PR.hNoise.encodeProgram = [];
+                PR.hNoise.current = [];
+                PR.NoiseHistorySchema = 'color_gabor_v1';
+                PR.NoiseHistoryColumns = {'flipSeconds','fieldID','block','mode','axisIndex','holdIndex'};
+            elseif isa(o.hNoise,'stimuli.fullscreen_color_grating')
+                PR.hNoise.textures = [];
+                PR.hNoise.win = [];
+                PR.NoiseHistoryColumns = {'flipSeconds','block','condition','axisIndex', ...
+                    'cyclesPerDegree','temporalHz','centerPhaseDeg'};
+            elseif isa(o.hNoise, 'stimuli.densegabor_hybrid')
                 PR.NoiseHistorySchema = o.hNoise.schemaVersion;
                 PR.NoiseHistoryFields = {'time','frameId','layoutId','condition0to7','PhiRad','cycle','designId'};
                 PR.HybridPhaseConvention = o.hNoise.phaseConvention;
@@ -1307,7 +1338,9 @@ classdef PR_ForageProceduralNoise < protocols.protocol
               winPtr = 0;
           end
           
-          Faces = stimuli.gaussimages(winPtr,'bkgd',S.bgColour,'gray',false);   % color images
+          faceGrey = S.bgColour;
+          if ismember(P.noisetype,[18 19]), faceGrey = P.bkgd; end
+          Faces = stimuli.gaussimages(winPtr,'bkgd',faceGrey,'gray',false);
           Faces.loadimages('MarmosetFaceLibrary.mat');
           Faces.position = [0,0]*S.pixPerDeg + S.centerPix;
           Faces.radius = round(P.faceradius*S.pixPerDeg);
